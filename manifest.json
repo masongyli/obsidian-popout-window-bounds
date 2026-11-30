@@ -1,0 +1,9 @@
+{
+  "id": "popout-window-bounds",
+  "name": "Popout Window Bounds",
+  "version": "1.1.0",
+  "minAppVersion": "1.14.0",
+  "description": "Remember (optionally) the size and position of the Settings / Community plugins / Community themes pop-out windows, and keep them inside the screen.",
+  "author": "mason (local)",
+  "isDesktopOnly": true
+}
