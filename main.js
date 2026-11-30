@@ -52,15 +52,47 @@ function fittedBounds(modal) {
   return { x, y, width, height };
 }
 
-// Same units/format Obsidian itself uses when it saves popout bounds.
+const plainRect = (r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
+
+// Bounds in the units Obsidian uses when it creates the window (BrowserWindow bounds).
+// Do NOT use win.screenX/outerWidth: on Windows they include the invisible resize
+// border (~4px per side), so saving them made the window grow by 8x4px on every
+// open/close until it no longer fit on the screen.
 function boundsOf(win) {
   if (!win || win.closed) return null;
   const ew = win.electronWindow;
   try {
-    if (ew && (ew.isMaximized() || ew.isFullScreen() || ew.isMinimized())) return null;
-  } catch (e) { /* ignore */ }
+    if (ew) {
+      if (ew.isMaximized() || ew.isFullScreen() || ew.isMinimized()) return null;
+      return plainRect(ew.getBounds());
+    }
+  } catch (e) { /* fall through */ }
   return { x: win.screenX, y: win.screenY, width: win.outerWidth, height: win.outerHeight };
 }
+
+// Work area (screen minus taskbar) of the display the bounds are on.
+function workAreaFor(b) {
+  try {
+    const scr = window.electron && window.electron.remote && window.electron.remote.screen;
+    if (scr) return plainRect(scr.getDisplayMatching(b).workArea);
+  } catch (e) { /* fall through */ }
+  const s = window.screen;
+  return { x: s.availLeft || 0, y: s.availTop || 0, width: s.availWidth, height: s.availHeight };
+}
+
+// Shrink and move the bounds so the whole window, title bar buttons included,
+// is on screen.
+function clampToScreen(b) {
+  if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return null;
+  const wa = workAreaFor(b);
+  const width = Math.min(b.width, wa.width);
+  const height = Math.min(b.height, wa.height);
+  const x = Math.min(Math.max(b.x, wa.x), wa.x + wa.width - width);
+  const y = Math.min(Math.max(b.y, wa.y), wa.y + wa.height - height);
+  return { x, y, width, height };
+}
+
+const sameRect = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 class PopoutWindowBoundsSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -110,12 +142,16 @@ module.exports = class PopoutWindowBoundsPlugin extends Plugin {
         const name = nameFor(this);
         if (usePopout && name && !this.isInPopoutWindow() && (!this.popoutStorageKey || isOurKey(this.popoutStorageKey))) {
           let key;
+          // Obsidian only checks that a saved position is on a display; it never
+          // shrinks a saved size, so always clamp before it reads the bounds.
           if (plugin.settings.rememberBounds) {
             key = PREFIX + name;
-            if (!app.loadLocalStorage(key)) app.saveLocalStorage(key, fittedBounds(this));
+            const saved = app.loadLocalStorage(key);
+            const fixed = clampToScreen(saved) || clampToScreen(fittedBounds(this));
+            if (!sameRect(saved, fixed)) app.saveLocalStorage(key, fixed);
           } else {
             key = FIT_PREFIX + name;
-            app.saveLocalStorage(key, fittedBounds(this));
+            app.saveLocalStorage(key, clampToScreen(fittedBounds(this)));
           }
           this.popoutStorageKey = key;
         }
